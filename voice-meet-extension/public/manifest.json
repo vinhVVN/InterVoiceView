@@ -36,7 +36,6 @@
         "https://teams.live.com/*"
       ],
       "js":  ["content/index.js"],
-      "css": ["content/overlay.css"],
       "run_at": "document_idle"
     }
   ],
@@ -64,6 +63,7 @@
     {
       "resources": [
         "worklet/audioProcessor.worklet.js",
+        "content/overlay.css",
         "icons/*.png"
       ],
       "matches": [
