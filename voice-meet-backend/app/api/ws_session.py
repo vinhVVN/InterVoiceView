@@ -1,6 +1,8 @@
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 import logging
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from ..core.audio_processor import AudioProcessor
+from ..core.stt_client import transcribe_audio
+from ..core.llm_client import stream_interview_response
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
@@ -8,32 +10,68 @@ logger = logging.getLogger(__name__)
 @router.websocket("/ws/session/{session_id}")
 async def websocket_endpoint(websocket: WebSocket, session_id: str):
     await websocket.accept()
-    # Acknowledge connection to client
     await websocket.send_json({"type": "ack", "data": f"Connected to session {session_id}"})
     
-    # Initialize the audio processor for this specific session
+    # 1 AudioProcessor per WS session to isolate buffer states
     audio_processor = AudioProcessor(sample_rate=16000)
+    
+    # Simple sliding window for context (keep last 5 interactions)
+    chat_history = []
     
     try:
         while True:
-            # The client sends binary frames (Float32 ArrayBuffer)
+            # Receive Float32 ArrayBuffer from Chrome Extension Offscreen Document
             float32_data = await websocket.receive_bytes()
             
-            # Pass the 250ms float32 chunk through our processor.
-            # This handles slicing into 30ms frames and VAD.
+            # Slice into 30ms frames and detect End-of-Utterance (800ms silence)
             completed_utterances_wavs = audio_processor.process_chunk(float32_data)
             
-            # If the VAD detected >= 800ms of silence, it yields standard WAV files
             for wav_bytes in completed_utterances_wavs:
-                logger.info(f"[{session_id}] End of Utterance! Created WAV file: {len(wav_bytes)} bytes")
+                logger.info(f"[{session_id}] Utterance captured: {len(wav_bytes)} bytes.")
                 
-                # TODO (Phase 3): Send `wav_bytes` to Groq Whisper STT API
-                # For now, simulate transcription completed
+                # --- Phase 3 & 4 Pipeline ---
+                
+                # Step 1: Send 'transcribing' state back to extension UI
+                await websocket.send_json({"type": "state", "data": "transcribing"})
+                
+                # Step 2: Speech to Text (Groq Whisper)
+                transcript = await transcribe_audio(wav_bytes)
+                if not transcript:
+                    continue # Skip empty transcriptions (could be noise)
+                
+                logger.info(f"[{session_id}] Transcript: {transcript}")
+                
+                # Send the final transcript to the extension UI
+                # (Notice in shared/types.ts the frontend expects text inside payload.text if following standard,
+                # but wsClient expects it inside `data` based on: `if (message.data) callbacks.onTranscript(message.data);`)
                 await websocket.send_json({
                     "type": "transcript",
-                    "data": f"🎙️ [Simulated STT: Utterance captured ({len(wav_bytes)} bytes)] "
+                    "data": transcript
                 })
+                
+                # Step 3: Stream LLM Suggestion (Groq Llama-3)
+                await websocket.send_json({"type": "state", "data": "generating"})
+                
+                full_response = ""
+                # Step 4: async for loop over the token generator
+                async for token in stream_interview_response(transcript, chat_history):
+                    # Immediately push token down WebSocket
+                    await websocket.send_json({
+                        "type": "token",
+                        "data": token
+                    })
+                    full_response += token
+                
+                # Step 5: End of stream
                 await websocket.send_json({"type": "done"})
+                
+                # Update context window
+                chat_history.append({"role": "user", "content": transcript})
+                chat_history.append({"role": "assistant", "content": full_response})
+                
+                # Keep history short to avoid exceeding context window and keep latency low
+                if len(chat_history) > 10: # 5 turns (user + assistant)
+                    chat_history = chat_history[-10:]
 
     except WebSocketDisconnect:
         logger.info(f"[{session_id}] Client disconnected cleanly.")
