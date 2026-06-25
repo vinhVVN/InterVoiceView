@@ -232,6 +232,7 @@ async function handleStart(tabId?: number): Promise<void> {
 
   // ── 3e. Start audio capture ────────────────────────────────────
   captureHandle = await startAudioCapture(
+    activeTabId,
     // onChunk: called every 250ms with 16kHz mono PCM Float32 data
     (chunk: ArrayBuffer) => {
       if (wsClient?.isConnected()) {

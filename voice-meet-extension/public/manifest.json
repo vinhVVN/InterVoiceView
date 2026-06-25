@@ -43,6 +43,7 @@
 
   "permissions": [
     "tabCapture",
+    "offscreen",
     "storage",
     "alarms",
     "scripting",

@@ -21,12 +21,19 @@ export type MessageType =
   | 'LLM_TOKEN'
   | 'LLM_DONE'
   | 'ERROR'
-  | 'PING'; // keep-alive probe
+  | 'PING'
+  | 'START_OFFSCREEN_CAPTURE'
+  | 'STOP_OFFSCREEN_CAPTURE'
+  | 'OFFSCREEN_CHUNK'
+  | 'OFFSCREEN_SILENCE';
 
 /** A message from Popup → Service Worker */
 export interface PopupToBackgroundMessage {
-  type: Extract<MessageType, 'START_CAPTURE' | 'STOP_CAPTURE' | 'PING'>;
+  type: Extract<MessageType, 'START_CAPTURE' | 'STOP_CAPTURE' | 'PING' | 'OFFSCREEN_CHUNK' | 'OFFSCREEN_SILENCE'>;
   tabId?: number;
+  streamId?: string;
+  chunkBase64?: string;
+  rms?: number;
 }
 
 /** A message from Service Worker → Content Script */

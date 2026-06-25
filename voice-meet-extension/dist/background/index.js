@@ -36,131 +36,74 @@ function stopKeepAlive() {
   });
 }
 let activeCaptureHandle = null;
-async function startAudioCapture(onChunk, onSilence) {
+let chunkCallback = null;
+let silenceCallback = null;
+chrome.runtime.onMessage.addListener((message) => {
+  if (message.type === "OFFSCREEN_CHUNK" && chunkCallback) {
+    const binaryString = atob(message.chunkBase64);
+    const bytes = new Uint8Array(binaryString.length);
+    for (let i = 0; i < binaryString.length; i++) {
+      bytes[i] = binaryString.charCodeAt(i);
+    }
+    chunkCallback(bytes.buffer);
+  } else if (message.type === "OFFSCREEN_SILENCE" && silenceCallback) {
+    silenceCallback(message.rms);
+  }
+});
+async function startAudioCapture(tabId, onChunk, onSilence) {
   if (activeCaptureHandle) {
     console.warn("[AudioCapture] Already capturing — stopping previous session first.");
     activeCaptureHandle.stop();
-    activeCaptureHandle = null;
   }
-  const stream = await captureCurrentTab();
-  const audioContext = new AudioContext();
-  console.log(`[AudioCapture] AudioContext sample rate: ${audioContext.sampleRate}Hz`);
-  const workletUrl = chrome.runtime.getURL("worklet/audioProcessor.worklet.js");
-  try {
-    await audioContext.audioWorklet.addModule(workletUrl);
-  } catch (err) {
-    stream.getTracks().forEach((t) => t.stop());
-    await audioContext.close();
-    throw new Error(`[AudioCapture] Failed to load AudioWorklet: ${err}`);
-  }
-  const sourceNode = audioContext.createMediaStreamSource(stream);
-  const workletNode = new AudioWorkletNode(
-    audioContext,
-    "voice-meet-audio-processor",
-    {
-      // Number of input channels we'll process.
-      // tabCapture gives stereo (2ch), the worklet downmixes to mono.
-      numberOfInputs: 1,
-      numberOfOutputs: 0,
-      // no audio output needed
-      channelCount: 2,
-      // request stereo input
-      channelCountMode: "explicit",
-      channelInterpretation: "speakers"
-    }
-  );
-  workletNode.port.onmessage = (event) => {
-    const { type, buffer, rms } = event.data;
-    if (type === "audioChunk" && buffer) {
-      onChunk(buffer);
-    }
-  };
-  workletNode.port.onmessageerror = (event) => {
-    console.error("[AudioCapture] WorkletNode message error:", event);
-  };
-  sourceNode.connect(workletNode);
-  const audioTrack = stream.getAudioTracks()[0];
-  audioTrack.addEventListener("ended", () => {
-    console.warn("[AudioCapture] Audio track ended unexpectedly — cleaning up.");
-    handle.stop();
+  chunkCallback = onChunk;
+  if (onSilence) silenceCallback = onSilence;
+  const streamId = await new Promise((resolve, reject) => {
+    chrome.tabCapture.getMediaStreamId({ targetTabId: tabId }, (id) => {
+      if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+      else if (!id) reject(new Error("No stream ID returned"));
+      else resolve(id);
+    });
   });
+  const hasOffscreen = await chrome.offscreen.hasDocument();
+  if (!hasOffscreen) {
+    await chrome.offscreen.createDocument({
+      url: "offscreen/index.html",
+      reasons: [chrome.offscreen.Reason.USER_MEDIA],
+      justification: "Capture tab audio for AI transcriptions"
+    });
+  }
+  const response = await chrome.runtime.sendMessage({
+    type: "START_OFFSCREEN_CAPTURE",
+    streamId
+  });
+  if (!(response == null ? void 0 : response.success)) {
+    throw new Error((response == null ? void 0 : response.error) || "Failed to start offscreen capture");
+  }
+  console.log("[AudioCapture] Offscreen capture started successfully.");
   const handle = {
-    stream,
-    stop: () => {
-      console.log("[AudioCapture] Stopping audio capture...");
+    stop: async () => {
+      console.log("[AudioCapture] Stopping offscreen capture...");
       try {
-        sourceNode.disconnect();
-      } catch (_) {
+        await chrome.runtime.sendMessage({ type: "STOP_OFFSCREEN_CAPTURE" });
+      } catch (err) {
       }
       try {
-        workletNode.port.close();
-      } catch (_) {
+        await chrome.offscreen.closeDocument();
+      } catch (err) {
       }
-      try {
-        workletNode.disconnect();
-      } catch (_) {
-      }
-      stream.getTracks().forEach((track) => {
-        track.stop();
-        console.log(`[AudioCapture] Stopped track: ${track.kind} (${track.label})`);
-      });
-      audioContext.close().catch(
-        (err) => console.warn("[AudioCapture] Error closing AudioContext:", err)
-      );
+      chunkCallback = null;
+      silenceCallback = null;
       activeCaptureHandle = null;
       console.log("[AudioCapture] Audio capture fully stopped.");
     }
   };
   activeCaptureHandle = handle;
-  console.log("[AudioCapture] Audio capture started successfully.");
   return handle;
 }
 function stopAudioCapture() {
   if (activeCaptureHandle) {
     activeCaptureHandle.stop();
-    activeCaptureHandle = null;
   }
-}
-function captureCurrentTab() {
-  return new Promise((resolve, reject) => {
-    chrome.tabCapture.capture(
-      {
-        audio: true,
-        video: false
-        // audioConstraints: Advanced constraints we could set here:
-        // echoCancellation, noiseSuppression — but for tab capture
-        // (not microphone), these don't apply and are ignored.
-      },
-      (stream) => {
-        if (chrome.runtime.lastError) {
-          reject(
-            new Error(
-              `[AudioCapture] tabCapture.capture failed: ${chrome.runtime.lastError.message}`
-            )
-          );
-          return;
-        }
-        if (!stream) {
-          reject(
-            new Error(
-              "[AudioCapture] tabCapture returned null stream. Ensure the tab has active audio and the user has granted permission."
-            )
-          );
-          return;
-        }
-        const audioTracks = stream.getAudioTracks();
-        if (audioTracks.length === 0) {
-          reject(new Error("[AudioCapture] MediaStream has no audio tracks."));
-          return;
-        }
-        console.log(
-          `[AudioCapture] Tab captured. Audio tracks: ${audioTracks.length}`,
-          audioTracks.map((t) => ({ label: t.label, state: t.readyState }))
-        );
-        resolve(stream);
-      }
-    );
-  });
 }
 function createWsClient(sessionId, callbacks) {
   const wsUrl = WS_SESSION_ENDPOINT(sessionId);
@@ -424,11 +367,15 @@ async function handleStart(tabId) {
   });
   await wsClient.connect();
   await startAudioCapture(
+    activeTabId,
     // onChunk: called every 250ms with 16kHz mono PCM Float32 data
     (chunk) => {
       if (wsClient == null ? void 0 : wsClient.isConnected()) {
         wsClient.sendAudio(chunk);
       }
+    },
+    // onSilence: called when Volume Gate drops a silent chunk
+    (rms) => {
     }
   );
   chrome.tabs.onUpdated.addListener(handleTabUpdate);

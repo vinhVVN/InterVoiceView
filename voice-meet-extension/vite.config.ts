@@ -52,6 +52,10 @@ function chromeExtensionAssetsPlugin() {
       mkdirSync('dist/content', { recursive: true });
       copyFileSync('src/content/overlay.css', 'dist/content/overlay.css');
 
+      // ── Offscreen HTML ───────────────────────────────────────
+      mkdirSync('dist/offscreen', { recursive: true });
+      copyFileSync('src/offscreen/index.html', 'dist/offscreen/index.html');
+
       console.log('[chrome-extension-assets] Static assets copied to dist/');
     },
   };
@@ -78,6 +82,8 @@ export default defineConfig({
         'content/index': resolve(__dirname, 'src/content/index.tsx'),
         // Popup React app
         'popup/index': resolve(__dirname, 'src/popup/index.tsx'),
+        // Offscreen document logic
+        'offscreen/index': resolve(__dirname, 'src/offscreen/index.ts'),
         // AudioWorklet (separate thread — must NOT be bundled with SW)
         'worklet/audioProcessor.worklet': resolve(
           __dirname,
