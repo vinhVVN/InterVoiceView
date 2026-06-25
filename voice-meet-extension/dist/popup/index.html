@@ -1,0 +1,27 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Voice Meet AI</title>
+  <!--
+    NOTE: Chrome Extension popup pages are sandboxed.
+    - No inline scripts allowed (CSP: script-src 'self')
+    - Script src must be a relative path within the extension package
+    - ./index.js resolves to dist/popup/index.js after build
+  -->
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { min-width: 220px; background: #0f172a; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <!--
+    type="module" is required for ES module bundles (Vite's esm output).
+    The path ./index.js is relative to THIS file (dist/popup/index.html)
+    which sits next to dist/popup/index.js after build.
+  -->
+  <script type="module" src="./index.js"></script>
+</body>
+</html>
