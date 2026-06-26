@@ -65,11 +65,36 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   }
 });
 
-// ── 2. chrome.runtime.onMessage listener ──────────────────────
+// ── 2. chrome.action.onClicked listener ───────────────────────
+//
+// Because we removed the popup, clicking the extension icon triggers this.
+// We use this to toggle the capture session on the current active tab.
+
+chrome.action.onClicked.addListener(async (tab) => {
+  if (!tab.id) return;
+  
+  if (currentState === 'IDLE' || currentState === 'ERROR') {
+    console.log('[SW] Extension icon clicked. Starting capture...');
+    try {
+      await handleStart(tab.id);
+    } catch (err) {
+      console.error('[SW] Failed to start from icon click:', err);
+      transitionTo('ERROR');
+    }
+  } else if (currentState === 'CAPTURING') {
+    console.log('[SW] Extension icon clicked. Stopping capture and processing...');
+    await handleStop();
+  } else {
+    // If processing or reconnecting, clicking again closes it fully
+    console.log('[SW] Extension icon clicked. Closing session...');
+    await handleClose();
+  }
+});
+
+// ── 3. chrome.runtime.onMessage listener ──────────────────────
 //
 // Handles messages from:
-//   - Popup UI (START_CAPTURE, STOP_CAPTURE)
-//   - Content script (PING for health check)
+//   - Content script (PING for health check, STOP from control bar)
 
 chrome.runtime.onMessage.addListener(
   (
@@ -125,9 +150,16 @@ async function handleMessage(
       break;
     }
 
+    // ── CLOSE_SESSION ──────────────────────────────────────────
+    case 'CLOSE_SESSION': {
+      await handleClose();
+      sendResponse({ success: true });
+      break;
+    }
+
     // ── PING ────────────────────────────────────────────────────
     case 'PING': {
-      // Popup uses this to check if SW is alive and get current state
+      // Content script uses this to check if SW is alive and get current state
       sendResponse({
         alive: true,
         state: currentState,
@@ -141,7 +173,7 @@ async function handleMessage(
   }
 }
 
-// ── 3. Start capture session ───────────────────────────────────
+// ── 4. Start capture session ───────────────────────────────────
 
 /**
  * Orchestrates the full startup sequence:
@@ -170,7 +202,36 @@ async function handleStart(tabId?: number): Promise<void> {
     activeTabId = tab.id;
   }
 
-  // ── 3c. Generate session ID ────────────────────────────────────
+  // ── 3c. Ensure Content Script is injected & show overlay ──────
+  try {
+    await chrome.tabs.sendMessage(activeTabId, { type: 'SHOW_OVERLAY' } as BackgroundToContentMessage);
+  } catch (err) {
+    console.log('[SW] Injecting content script into active tab...');
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId: activeTabId },
+        files: ['content/loader.js']
+      });
+      // Retry sending message up to 3 times to allow for dynamic import delay
+      let success = false;
+      for (let i = 0; i < 3; i++) {
+        await new Promise(r => setTimeout(r, 500));
+        try {
+          await chrome.tabs.sendMessage(activeTabId, { type: 'SHOW_OVERLAY' } as BackgroundToContentMessage);
+          success = true;
+          break;
+        } catch (e) { /* ignore and retry */ }
+      }
+      if (!success) {
+        throw new Error("Could not establish connection to the tab.");
+      }
+    } catch (injectErr) {
+      console.error('[SW] Failed to inject content script:', injectErr);
+      throw new Error("Cannot inject UI into this tab. Please refresh the page.");
+    }
+  }
+
+  // ── 3d. Generate session ID ────────────────────────────────────
   const sessionId = generateSessionId();
 
   // Persist session info so we can restore state if SW restarts
@@ -257,36 +318,48 @@ async function handleStart(tabId?: number): Promise<void> {
   console.log(`[SW] Capture session started. Session: ${sessionId}`);
 }
 
-// ── 4. Stop capture session ────────────────────────────────────
-
-/**
- * Cleanly tears down everything:
- *   CAPTURING → IDLE
- */
+// ── 4. Stop capture and Process ────────────────────────────────
+// Changes CAPTURING -> PROCESSING
 async function handleStop(): Promise<void> {
-  console.log('[SW] Stopping capture session...');
+  if (currentState !== 'CAPTURING') return;
+  console.log('[SW] Stopping audio capture and sending flush command...');
 
-  // Stop keep-alive alarm first
-  stopKeepAlive();
-
-  // Stop audio capture (stops tracks, closes AudioContext)
+  // Stop capturing from mic
   stopAudioCapture();
   captureHandle = null;
 
-  // Close WebSocket gracefully (sends close frame to backend)
+  // Send flush to backend
+  if (wsClient) {
+    wsClient.sendFlush();
+  }
+
+  transitionTo('PROCESSING');
+}
+
+// ── 5. Close Session ───────────────────────────────────────────
+// Fully cleans up and HIDES overlay
+
+async function handleClose(): Promise<void> {
+  console.log('[SW] Closing session entirely...');
+
+  stopKeepAlive();
+  stopAudioCapture();
+  captureHandle = null;
+
   wsClient?.disconnect();
   wsClient = null;
 
-  // Remove tab event listeners
   chrome.tabs.onUpdated.removeListener(handleTabUpdate);
   chrome.tabs.onRemoved.removeListener(handleTabRemoved);
 
-  // Clear persisted session
+  if (activeTabId) {
+    chrome.tabs.sendMessage(activeTabId, { type: 'HIDE_OVERLAY' } as BackgroundToContentMessage).catch(() => {});
+  }
+
   await chrome.storage.session.remove(STORAGE_KEYS.SESSION);
   activeTabId = null;
 
   transitionTo('IDLE');
-  console.log('[SW] Capture session fully stopped.');
 }
 
 // ── 5. Tab event handlers ──────────────────────────────────────

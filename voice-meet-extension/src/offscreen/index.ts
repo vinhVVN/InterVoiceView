@@ -40,6 +40,9 @@ async function startCapture(streamId: string) {
 
     // 2. Setup AudioContext and AudioWorklet
     audioContext = new AudioContext();
+    if (audioContext.state === 'suspended') {
+      await audioContext.resume();
+    }
     
     // The worklet URL is available via getURL
     const workletUrl = chrome.runtime.getURL('worklet/audioProcessor.worklet.js');
@@ -86,6 +89,9 @@ async function startCapture(streamId: string) {
     };
 
     sourceNode.connect(workletNode);
+    // CRITICAL FIX: Pass the audio back to the system speakers so the user can hear it!
+    sourceNode.connect(audioContext.destination);
+    
     console.log('[Offscreen] Capture started');
 
   } catch (err) {

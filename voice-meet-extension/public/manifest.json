@@ -12,7 +12,6 @@
   },
 
   "action": {
-    "default_popup": "popup/index.html",
     "default_icon": {
       "16":  "icons/icon16.png",
       "48":  "icons/icon48.png",
@@ -28,14 +27,8 @@
 
   "content_scripts": [
     {
-      "matches": [
-        "https://meet.google.com/*",
-        "https://*.zoom.us/wc/*",
-        "https://*.zoom.us/j/*",
-        "https://teams.microsoft.com/*",
-        "https://teams.live.com/*"
-      ],
-      "js":  ["content/index.js"],
+      "matches": ["<all_urls>"],
+      "js":  ["content/loader.js"],
       "run_at": "document_idle"
     }
   ],
@@ -64,13 +57,11 @@
       "resources": [
         "worklet/audioProcessor.worklet.js",
         "content/overlay.css",
+        "content/index.js",
+        "chunks/*",
         "icons/*.png"
       ],
-      "matches": [
-        "https://meet.google.com/*",
-        "https://*.zoom.us/*",
-        "https://teams.microsoft.com/*"
-      ]
+      "matches": ["<all_urls>"]
     }
   ],
 

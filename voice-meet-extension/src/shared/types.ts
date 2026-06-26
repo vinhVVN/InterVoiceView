@@ -24,12 +24,13 @@ export type MessageType =
   | 'PING'
   | 'START_OFFSCREEN_CAPTURE'
   | 'STOP_OFFSCREEN_CAPTURE'
-  | 'OFFSCREEN_CHUNK'
-  | 'OFFSCREEN_SILENCE';
+  | 'SHOW_OVERLAY'
+  | 'HIDE_OVERLAY'
+  | 'CLOSE_SESSION';
 
 /** A message from Popup → Service Worker */
 export interface PopupToBackgroundMessage {
-  type: Extract<MessageType, 'START_CAPTURE' | 'STOP_CAPTURE' | 'PING' | 'OFFSCREEN_CHUNK' | 'OFFSCREEN_SILENCE'>;
+  type: Extract<MessageType, 'START_CAPTURE' | 'STOP_CAPTURE' | 'PING' | 'OFFSCREEN_CHUNK' | 'OFFSCREEN_SILENCE' | 'CLOSE_SESSION'>;
   tabId?: number;
   streamId?: string;
   chunkBase64?: string;
@@ -38,7 +39,7 @@ export interface PopupToBackgroundMessage {
 
 /** A message from Service Worker → Content Script */
 export interface BackgroundToContentMessage {
-  type: Extract<MessageType, 'STATE_CHANGED' | 'TRANSCRIPT_CHUNK' | 'LLM_TOKEN' | 'LLM_DONE' | 'ERROR'>;
+  type: Extract<MessageType, 'STATE_CHANGED' | 'TRANSCRIPT_CHUNK' | 'LLM_TOKEN' | 'LLM_DONE' | 'ERROR' | 'SHOW_OVERLAY' | 'HIDE_OVERLAY'>;
   payload?: {
     state?: ExtensionState;
     text?: string;           // transcript or LLM token

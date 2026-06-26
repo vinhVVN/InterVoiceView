@@ -43,7 +43,7 @@ const CHUNK_SAMPLES = 4_000;
  *   - Too high → quiet speech gets dropped, transcription gaps
  * Adjust based on your environment (quiet room vs noisy office).
  */
-const RMS_SILENCE_THRESHOLD = 0.005;
+const RMS_SILENCE_THRESHOLD = 0.0005;
 
 /**
  * Minimum consecutive non-silent chunks before we reset the

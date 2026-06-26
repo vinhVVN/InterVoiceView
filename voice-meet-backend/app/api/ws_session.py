@@ -20,11 +20,29 @@ async def websocket_endpoint(websocket: WebSocket, session_id: str):
     
     try:
         while True:
-            # Receive Float32 ArrayBuffer from Chrome Extension Offscreen Document
-            float32_data = await websocket.receive_bytes()
+            # Receive generic message to handle both bytes (audio) and text (commands)
+            message = await websocket.receive()
             
-            # Slice into 30ms frames and detect End-of-Utterance (800ms silence)
-            completed_utterances_wavs = audio_processor.process_chunk(float32_data)
+            completed_utterances_wavs = []
+            
+            if "bytes" in message:
+                float32_data = message["bytes"]
+                # Process audio chunk
+                completed_utterances_wavs = audio_processor.process_chunk(float32_data)
+                
+            elif "text" in message:
+                import json
+                try:
+                    command = json.loads(message["text"])
+                    if command.get("type") == "flush_and_process":
+                        logger.info(f"[{session_id}] Force flush requested!")
+                        forced_wav = audio_processor.force_flush()
+                        if forced_wav:
+                            completed_utterances_wavs.append(forced_wav)
+                        else:
+                            await websocket.send_json({"type": "done"})
+                except Exception as e:
+                    logger.warning(f"[{session_id}] Invalid text message: {e}")
             
             for wav_bytes in completed_utterances_wavs:
                 logger.info(f"[{session_id}] Utterance captured: {len(wav_bytes)} bytes.")

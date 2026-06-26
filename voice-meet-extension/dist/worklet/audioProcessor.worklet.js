@@ -5,7 +5,7 @@ const OUTPUT_SAMPLE_RATE = 16e3;
 const INPUT_SAMPLE_RATE = 48e3;
 const DOWNSAMPLE_RATIO = INPUT_SAMPLE_RATE / OUTPUT_SAMPLE_RATE;
 const CHUNK_SAMPLES = 4e3;
-const RMS_SILENCE_THRESHOLD = 5e-3;
+const RMS_SILENCE_THRESHOLD = 5e-4;
 class AudioProcessorWorklet extends AudioWorkletProcessor {
   constructor() {
     super();

@@ -9,10 +9,12 @@ export default function FloatingOverlay() {
   const dragOffset = useRef({ x: 0, y: 0 });
 
   // Data state
+  const [isVisible, setIsVisible] = useState(false);
   const [state, setState] = useState<ExtensionState>('IDLE');
   const [transcript, setTranscript] = useState('');
   const [suggestion, setSuggestion] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
+  const [debugMsg, setDebugMsg] = useState(''); // New debug state
 
   // Listen to Service Worker messages
   useEffect(() => {
@@ -37,8 +39,20 @@ export default function FloatingOverlay() {
         case 'LLM_DONE':
           setIsGenerating(false);
           break;
+        case 'SHOW_OVERLAY':
+          setIsVisible(true);
+          setDebugMsg('');
+          break;
+        case 'HIDE_OVERLAY':
+          setIsVisible(false);
+          // Optional: clear transcript/suggestion when hidden
+          setTranscript('');
+          setSuggestion('');
+          setDebugMsg('');
+          break;
         case 'ERROR':
           console.error('[VoiceMeet] UI Error:', message.payload?.error);
+          setDebugMsg(message.payload?.error || 'An error occurred.');
           break;
       }
     };
@@ -100,8 +114,8 @@ export default function FloatingOverlay() {
     };
   }, [isDragging]);
 
-  // Don't render the UI if the extension isn't capturing
-  if (state === 'IDLE') return null;
+  // Don't render the UI if not visible
+  if (!isVisible) return null;
 
   return (
     <div 
@@ -139,15 +153,28 @@ export default function FloatingOverlay() {
         <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <div style={{
             width: '8px', height: '8px', borderRadius: '50%',
-            backgroundColor: state === 'CAPTURING' ? '#10b981' : state === 'ERROR' ? '#ef4444' : '#f59e0b'
+            backgroundColor: state === 'CAPTURING' ? '#10b981' : state === 'PROCESSING' ? '#6366f1' : state === 'ERROR' ? '#ef4444' : '#f59e0b'
           }} />
           <span style={{ fontSize: '13px', fontWeight: 600, color: '#e2e8f0', letterSpacing: '0.02em' }}>
             Voice Meet AI
           </span>
         </div>
-        <span style={{ fontSize: '10px', color: '#64748b', userSelect: 'none' }}>
-          {isDragging ? 'Dragging...' : 'Drag to move'}
-        </span>
+        
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          <span style={{ fontSize: '10px', color: '#64748b', userSelect: 'none' }}>
+            {isDragging ? 'Dragging...' : 'Drag to move'}
+          </span>
+          <button 
+            onClick={() => chrome.runtime.sendMessage({ type: 'CLOSE_SESSION' })}
+            style={{
+              background: 'none', border: 'none', color: '#94a3b8', cursor: 'pointer',
+              fontSize: '16px', lineHeight: 1, padding: '0 4px', display: 'flex', alignItems: 'center'
+            }}
+            title="Close AI"
+          >
+            ×
+          </button>
+        </div>
       </div>
 
       {/* Content Area */}
@@ -171,12 +198,105 @@ export default function FloatingOverlay() {
         {/* Suggestion Panel (LLM output) */}
         <SuggestionPanel suggestion={suggestion} isGenerating={isGenerating} />
         
-        {/* Welcome state */}
-        {!transcript && !isGenerating && !suggestion && (
-          <div style={{ textAlign: 'center', padding: '20px 0', color: '#64748b' }}>
-            <span style={{ fontSize: '24px', display: 'block', marginBottom: '8px' }}>🎧</span>
-            <p style={{ fontSize: '13px' }}>Listening to the conversation...</p>
+        {/* Initializing State */}
+        {state === 'INITIALIZING' && (
+          <div style={{ textAlign: 'center', padding: '24px 0', color: '#f59e0b' }}>
+            <span style={{ fontSize: '28px', display: 'block', marginBottom: '12px' }}>⏳</span>
+            <p style={{ fontSize: '13px', fontWeight: 500 }}>Connecting to Voice Meet AI...</p>
+            <p style={{ fontSize: '11px', color: '#64748b', marginTop: '6px' }}>Establishing audio & WebSocket</p>
           </div>
+        )}
+
+        {/* Listening state (Capturing but no data yet) */}
+        {state === 'CAPTURING' && !transcript && !isGenerating && !suggestion && (
+          <div style={{ textAlign: 'center', padding: '24px 0', color: '#cbd5e1' }}>
+            <span style={{ fontSize: '28px', display: 'block', marginBottom: '12px' }}>🎧</span>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+              <span className="pulse-dot" style={{
+                  width: '8px', height: '8px', backgroundColor: '#10b981', borderRadius: '50%',
+                  boxShadow: '0 0 6px #10b981'
+              }}></span>
+              <p style={{ fontSize: '13px', fontWeight: 500 }}>Listening to conversation...</p>
+            </div>
+            <p style={{ fontSize: '11px', color: '#64748b', marginTop: '6px' }}>Waiting for speech to process</p>
+          </div>
+        )}
+        {/* Processing state (Flushed, waiting for LLM) */}
+        {state === 'PROCESSING' && !transcript && !suggestion && (
+          <div style={{ textAlign: 'center', padding: '24px 0', color: '#818cf8' }}>
+            <span style={{ fontSize: '28px', display: 'block', marginBottom: '12px' }}>⚙️</span>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+              <span className="pulse-dot" style={{
+                  width: '8px', height: '8px', backgroundColor: '#6366f1', borderRadius: '50%',
+                  boxShadow: '0 0 6px #6366f1'
+              }}></span>
+              <p style={{ fontSize: '13px', fontWeight: 500 }}>AI is processing the question...</p>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Debug Alert Box */}
+      {debugMsg && (
+        <div style={{
+          backgroundColor: '#7f1d1d', /* Tailwind red-900 */
+          color: '#fca5a5', /* Tailwind red-300 */
+          fontSize: '11px',
+          padding: '8px 12px',
+          borderTop: '1px solid #991b1b', /* red-800 */
+          fontWeight: 500,
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center'
+        }}>
+          <span>⚠️ {debugMsg}</span>
+          <button 
+            onClick={() => setDebugMsg('')}
+            style={{ background: 'none', border: 'none', color: '#fca5a5', cursor: 'pointer', fontSize: '14px' }}
+          >×</button>
+        </div>
+      )}
+
+      {/* Control Bar */}
+      <div style={{
+        padding: '10px 16px',
+        backgroundColor: '#0f172a',
+        borderTop: '1px solid #334155',
+        display: 'flex',
+        justifyContent: 'space-between',
+        alignItems: 'center'
+      }}>
+        <div style={{ display: 'flex', gap: '8px' }}>
+          <button style={{
+            background: '#334155', color: '#cbd5e1', border: 'none', borderRadius: '6px',
+            padding: '6px 10px', fontSize: '11px', fontWeight: 600, cursor: 'pointer'
+          }}>
+            🎤 Mute Mic
+          </button>
+        </div>
+        
+        {state === 'CAPTURING' ? (
+          <button 
+            onClick={() => chrome.runtime.sendMessage({ type: 'STOP_CAPTURE' })}
+            style={{
+              background: '#dc2626', color: '#f8fafc', border: 'none', borderRadius: '6px',
+              padding: '6px 12px', fontSize: '11px', fontWeight: 600, cursor: 'pointer',
+              boxShadow: '0 2px 4px rgba(220, 38, 38, 0.2)'
+            }}
+          >
+            ⏹ Stop Recording
+          </button>
+        ) : (
+          <button 
+            onClick={() => chrome.runtime.sendMessage({ type: 'CLOSE_SESSION' })}
+            style={{
+              background: '#10b981', color: '#f8fafc', border: 'none', borderRadius: '6px',
+              padding: '6px 16px', fontSize: '11px', fontWeight: 600, cursor: 'pointer',
+              boxShadow: '0 2px 4px rgba(16, 185, 129, 0.2)'
+            }}
+          >
+            Done
+          </button>
         )}
       </div>
     </div>

@@ -32,6 +32,7 @@ export interface WsClient {
   connect: () => Promise<void>;
   disconnect: () => void;
   sendAudio: (chunk: ArrayBuffer) => void;
+  sendFlush: () => void;
   isConnected: () => boolean;
   reconnect: () => Promise<void>;
 }
@@ -162,6 +163,16 @@ export function createWsClient(
     }
   }
 
+  // ── sendFlush ─────────────────────────────────────────────────
+
+  function sendFlush(): void {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'flush_and_process' }));
+    } else {
+      console.warn('[WsClient] Cannot flush - WebSocket not open.');
+    }
+  }
+
   // ── isConnected ───────────────────────────────────────────────
 
   function isConnected(): boolean {
@@ -273,5 +284,5 @@ export function createWsClient(
   }
 
   // ── Return the public interface ────────────────────────────────
-  return { connect, disconnect, sendAudio, isConnected, reconnect };
+  return { connect, disconnect, sendAudio, sendFlush, isConnected, reconnect };
 }

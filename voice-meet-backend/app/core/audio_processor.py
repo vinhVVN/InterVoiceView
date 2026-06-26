@@ -79,6 +79,19 @@ class AudioProcessor:
                         
         return utterances
 
+    def force_flush(self) -> bytes:
+        """
+        Forces the processor to flush the current speech buffer into a WAV file,
+        regardless of whether a silence threshold was reached.
+        """
+        if len(self.speech_buffer) > 0:
+            wav_data = self._create_wav_from_buffer(self.speech_buffer)
+            self.speech_buffer = bytearray()
+            self.consecutive_silence_frames = 0
+            self.is_speaking = False
+            return wav_data
+        return b""
+
     def _create_wav_from_buffer(self, pcm_data: bytearray) -> bytes:
         """
         Wraps raw PCM Int16 bytes into a proper WAV format in-memory.

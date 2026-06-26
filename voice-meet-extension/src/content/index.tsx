@@ -12,7 +12,7 @@ import FloatingOverlay from './FloatingOverlay';
 // the host page, ensuring no CSS bleeding in either direction.
 // ============================================================
 
-console.log('[Voice Meet AI] Content script injected.');
+console.log('[VoiceMeetAI] Content script injected and waiting for trigger.');
 
 function injectOverlay() {
   // Prevent duplicate injections

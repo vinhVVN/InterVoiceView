@@ -171,6 +171,13 @@ function createWsClient(sessionId, callbacks) {
       audioQueue.push(chunk);
     }
   }
+  function sendFlush() {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: "flush_and_process" }));
+    } else {
+      console.warn("[WsClient] Cannot flush - WebSocket not open.");
+    }
+  }
   function isConnected() {
     return ws !== null && ws.readyState === WebSocket.OPEN;
   }
@@ -249,7 +256,7 @@ function createWsClient(sessionId, callbacks) {
         console.warn("[WsClient] Unknown message type:", message.type);
     }
   }
-  return { connect, disconnect, sendAudio, isConnected, reconnect };
+  return { connect, disconnect, sendAudio, sendFlush, isConnected, reconnect };
 }
 let currentState = "IDLE";
 let wsClient = null;
@@ -260,6 +267,24 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   if (currentState === "CAPTURING" && wsClient && !wsClient.isConnected()) {
     console.warn("[SW] WebSocket found disconnected on heartbeat — reconnecting...");
     await wsClient.reconnect();
+  }
+});
+chrome.action.onClicked.addListener(async (tab) => {
+  if (!tab.id) return;
+  if (currentState === "IDLE" || currentState === "ERROR") {
+    console.log("[SW] Extension icon clicked. Starting capture...");
+    try {
+      await handleStart(tab.id);
+    } catch (err) {
+      console.error("[SW] Failed to start from icon click:", err);
+      transitionTo("ERROR");
+    }
+  } else if (currentState === "CAPTURING") {
+    console.log("[SW] Extension icon clicked. Stopping capture and processing...");
+    await handleStop();
+  } else {
+    console.log("[SW] Extension icon clicked. Closing session...");
+    await handleClose();
   }
 });
 chrome.runtime.onMessage.addListener(
@@ -293,6 +318,11 @@ async function handleMessage(message, sender, sendResponse) {
       sendResponse({ success: true });
       break;
     }
+    case "CLOSE_SESSION": {
+      await handleClose();
+      sendResponse({ success: true });
+      break;
+    }
     case "PING": {
       sendResponse({
         alive: true,
@@ -314,6 +344,33 @@ async function handleStart(tabId) {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!(tab == null ? void 0 : tab.id)) throw new Error("Could not determine active tab ID.");
     activeTabId = tab.id;
+  }
+  try {
+    await chrome.tabs.sendMessage(activeTabId, { type: "SHOW_OVERLAY" });
+  } catch (err) {
+    console.log("[SW] Injecting content script into active tab...");
+    try {
+      await chrome.scripting.executeScript({
+        target: { tabId: activeTabId },
+        files: ["content/loader.js"]
+      });
+      let success = false;
+      for (let i = 0; i < 3; i++) {
+        await new Promise((r) => setTimeout(r, 500));
+        try {
+          await chrome.tabs.sendMessage(activeTabId, { type: "SHOW_OVERLAY" });
+          success = true;
+          break;
+        } catch (e) {
+        }
+      }
+      if (!success) {
+        throw new Error("Could not establish connection to the tab.");
+      }
+    } catch (injectErr) {
+      console.error("[SW] Failed to inject content script:", injectErr);
+      throw new Error("Cannot inject UI into this tab. Please refresh the page.");
+    }
   }
   const sessionId = generateSessionId();
   const sessionInfo = {
@@ -384,17 +441,29 @@ async function handleStart(tabId) {
   console.log(`[SW] Capture session started. Session: ${sessionId}`);
 }
 async function handleStop() {
-  console.log("[SW] Stopping capture session...");
+  if (currentState !== "CAPTURING") return;
+  console.log("[SW] Stopping audio capture and sending flush command...");
+  stopAudioCapture();
+  if (wsClient) {
+    wsClient.sendFlush();
+  }
+  transitionTo("PROCESSING");
+}
+async function handleClose() {
+  console.log("[SW] Closing session entirely...");
   stopKeepAlive();
   stopAudioCapture();
   wsClient == null ? void 0 : wsClient.disconnect();
   wsClient = null;
   chrome.tabs.onUpdated.removeListener(handleTabUpdate);
   chrome.tabs.onRemoved.removeListener(handleTabRemoved);
+  if (activeTabId) {
+    chrome.tabs.sendMessage(activeTabId, { type: "HIDE_OVERLAY" }).catch(() => {
+    });
+  }
   await chrome.storage.session.remove(STORAGE_KEYS.SESSION);
   activeTabId = null;
   transitionTo("IDLE");
-  console.log("[SW] Capture session fully stopped.");
 }
 function handleTabUpdate(tabId, changeInfo) {
   if (tabId !== activeTabId) return;

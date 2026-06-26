@@ -23,6 +23,9 @@ async function startCapture(streamId) {
       video: false
     });
     audioContext = new AudioContext();
+    if (audioContext.state === "suspended") {
+      await audioContext.resume();
+    }
     const workletUrl = chrome.runtime.getURL("worklet/audioProcessor.worklet.js");
     await audioContext.audioWorklet.addModule(workletUrl);
     sourceNode = audioContext.createMediaStreamSource(mediaStream);
@@ -56,6 +59,7 @@ async function startCapture(streamId) {
       }
     };
     sourceNode.connect(workletNode);
+    sourceNode.connect(audioContext.destination);
     console.log("[Offscreen] Capture started");
   } catch (err) {
     console.error("[Offscreen] Error capturing audio:", err);
